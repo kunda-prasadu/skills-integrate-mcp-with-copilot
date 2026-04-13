@@ -1,26 +1,83 @@
 """
-High School Management System API
+High School Management System API - Phase 2 (Refactored)
 
-A super simple FastAPI application that allows students to view and sign up
+A FastAPI application that allows students to view and sign up
 for extracurricular activities at Mergington High School.
+
+Architecture:
+- Phase 1: Input validation + error handling ✅
+- Phase 2: Modular architecture with services layer ✅
+  - models.py: Pydantic schemas and data models
+  - services/activity_service.py: Business logic encapsulation
+  - routes/activities.py: API endpoint definitions
+  - app.py: Main application orchestration
+- Phase 3: Database persistence (planned)
+- Phase 4: Testing & monitoring (planned)
 """
 
-from fastapi import FastAPI, HTTPException
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import RedirectResponse
+import logging
 import os
 from pathlib import Path
+from typing import Dict
 
-app = FastAPI(title="Mergington High School API",
-              description="API for viewing and signing up for extracurricular activities")
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import RedirectResponse
 
-# Mount the static files directory
+from services.activity_service import ActivityService
+from routes.activities import create_activity_routes
+from models import HealthResponse
+
+# ============================================================================
+# CONFIGURATION
+# ============================================================================
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
+
+
+# ============================================================================
+# APPLICATION INITIALIZATION
+# ============================================================================
+
+app = FastAPI(
+    title="Mergington High School API",
+    description="API for viewing and signing up for extracurricular activities",
+    version="2.0.0",
+    docs_url="/docs",
+    redoc_url="/redoc",
+    openapi_url="/openapi.json",
+)
+
+# Add CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # In production, restrict to specific origins
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Mount static files
 current_dir = Path(__file__).parent
-app.mount("/static", StaticFiles(directory=os.path.join(Path(__file__).parent,
-          "static")), name="static")
+app.mount(
+    "/static",
+    StaticFiles(directory=os.path.join(Path(__file__).parent, "static")),
+    name="static"
+)
 
-# In-memory activity database
-activities = {
+
+# ============================================================================
+# IN-MEMORY DATABASE
+# ============================================================================
+
+# This will be replaced with SQLAlchemy + PostgreSQL/SQLite in Phase 3
+activities_database: Dict[str, Dict] = {
     "Chess Club": {
         "description": "Learn strategies and compete in chess tournaments",
         "schedule": "Fridays, 3:30 PM - 5:00 PM",
@@ -78,55 +135,63 @@ activities = {
 }
 
 
+# ============================================================================
+# SERVICE LAYER INITIALIZATION
+# ============================================================================
+
+# Initialize service with data
+activity_service = ActivityService(activities_database)
+
+# Create and include activity routes
+activity_routes = create_activity_routes(activity_service)
+app.include_router(activity_routes)
+
+
+# ============================================================================
+# CORE ENDPOINTS
+# ============================================================================
+
 @app.get("/")
-def root():
+async def root():
+    """
+    Root endpoint - redirects to main page.
+    """
+    logger.info("Root endpoint accessed")
     return RedirectResponse(url="/static/index.html")
 
 
-@app.get("/activities")
-def get_activities():
-    return activities
+@app.get("/health", response_model=HealthResponse, tags=["health"])
+async def health_check():
+    """
+    Health check endpoint for monitoring.
+    
+    Returns:
+        HealthResponse with service status
+    """
+    logger.info("Health check requested")
+    return HealthResponse(
+        status="healthy",
+        service="Mergington High School API"
+    )
 
 
-@app.post("/activities/{activity_name}/signup")
-def signup_for_activity(activity_name: str, email: str):
-    """Sign up a student for an activity"""
-    # Validate activity exists
-    if activity_name not in activities:
-        raise HTTPException(status_code=404, detail="Activity not found")
+# ============================================================================
+# APPLICATION STARTUP
+# ============================================================================
 
-    # Get the specific activity
-    activity = activities[activity_name]
-
-    # Validate student is not already signed up
-    if email in activity["participants"]:
-        raise HTTPException(
-            status_code=400,
-            detail="Student is already signed up"
-        )
-
-    # Add student
-    activity["participants"].append(email)
-    return {"message": f"Signed up {email} for {activity_name}"}
+@app.on_event("startup")
+async def startup_event():
+    """Application startup event"""
+    logger.info("="*60)
+    logger.info("Mergington High School API - Starting")
+    logger.info("="*60)
+    logger.info(f"Loaded {len(activities_database)} activities")
+    logger.info("API Documentation available at: http://localhost:8000/docs")
 
 
-@app.delete("/activities/{activity_name}/unregister")
-def unregister_from_activity(activity_name: str, email: str):
-    """Unregister a student from an activity"""
-    # Validate activity exists
-    if activity_name not in activities:
-        raise HTTPException(status_code=404, detail="Activity not found")
-
-    # Get the specific activity
-    activity = activities[activity_name]
-
-    # Validate student is signed up
-    if email not in activity["participants"]:
-        raise HTTPException(
-            status_code=400,
-            detail="Student is not signed up for this activity"
-        )
-
-    # Remove student
-    activity["participants"].remove(email)
-    return {"message": f"Unregistered {email} from {activity_name}"}
+@app.on_event("shutdown")
+async def shutdown_event():
+    """Application shutdown event"""
+    logger.info("="*60)
+    logger.info("Mergington High School API - Shutting down")
+    logger.info("="*60)
